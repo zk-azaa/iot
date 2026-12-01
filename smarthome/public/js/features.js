@@ -311,12 +311,8 @@
         : "Otomatisasi nonaktif.";
     });
 
-    if (CAMERAS.waterCannon) {
-      const cam = $("cannonCamera");
-      cam.style.backgroundImage = `url("${CAMERAS.waterCannon}")`;
-      cam.style.backgroundSize = "cover";
-      cam.querySelector(".camlabel").textContent = "CAMERA STREAM";
-    }
+    // Stream kamera water cannon dipasang oleh script inline di watercannon.html
+    // (memakai window.camUrl supaya token login ikut terkirim).
 
     
   }
