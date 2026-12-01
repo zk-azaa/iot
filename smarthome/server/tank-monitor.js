@@ -1,5 +1,7 @@
 import "dotenv/config";
+import fs from "fs";
 import { pushAlert } from "./alerts.js";
+import { performance } from "perf_hooks";
 
 // ========================================
 // MONITOR WATER TANK
@@ -193,14 +195,45 @@ let lastAlertAt = 0;
 let sensorErrorStreak = 0;
 let failStreak = 0;
 
+//caatat
+
+
+const LOG_FILE = "data/tank-log.csv";
+fs.mkdirSync("data", { recursive: true });
+if (!fs.existsSync(LOG_FILE)) {
+  fs.writeFileSync(LOG_FILE,
+    "epoch_ms,iso,scenario,ok,online,level,zone,pump,auto,poll_ms,bfs_us\n");
+}
+
+export function logRow(r) {
+  const now = Date.now();
+  fs.appendFileSync(LOG_FILE, [
+    now, new Date(now).toISOString(), process.env.SCENARIO || "",
+    r.ok ? 1 : 0, r.online ?? "", r.level ?? "", r.zone ?? "",
+    r.pump ?? "", r.auto ?? "", r.poll_ms ?? "", r.bfs_us ?? ""
+  ].join(",") + "\n");
+}
+
 export async function checkTank() {
   let status;
+  let poll_ms = null;
 
   try {
+    const t0 = performance.now();
+
     status = await readTankStatus();
+
+    poll_ms = Math.round(
+      performance.now() - t0
+    );
+
     failStreak = 0;
   } catch (err) {
-    // Gagal membaca bukan berarti tangki bermasalah, jadi tidak ada peringatan air
+    logRow({
+      ok: false,
+      zone: "read_error",
+      poll_ms
+    });
     if (failStreak++ % 20 === 0) {
       console.error("[TANK MONITOR]", err.message);
     }
@@ -208,18 +241,51 @@ export async function checkTank() {
   }
 
   // Perangkat offline atau belum ada data: nilai di cloud bisa basi, jangan dinilai
-  if (!status.online || status.level === null) return;
+  if (!status.online || status.level === null) {
+    logRow({
+      ok: true,
+      online: status.online,
+      level: status.level,
+      zone: !status.online
+        ? "offline"
+        : "unknown",
+      pump: status.pump,
+      auto: status.auto,
+      poll_ms
+    });
+    return;
+  }
 
   // Sensor error harus terbaca 2 kali berturut-turut supaya tidak salah alarm
   if (status.level < 0) {
     sensorErrorStreak++;
-    if (sensorErrorStreak < 2) return;
+    if (sensorErrorStreak < 2) {
+      logRow({
+        ok: true,
+        online: status.online,
+        level: status.level,
+        zone: "sensor_error_pending",
+        pump: status.pump,
+        auto: status.auto,
+        poll_ms
+      });
+      return;
+    }
   } else {
     sensorErrorStreak = 0;
-  }
+  } 
 
   const prev = zone === "unknown" ? "normal" : zone;
   const next = classifyTank(status, prev);
+  logRow({
+    ok: true,
+    online: status.online,
+    level: status.level,
+    zone: next,
+    pump: status.pump,
+    auto: status.auto,
+    poll_ms
+  });
   const now = Date.now();
 
   const changed = next !== zone;
